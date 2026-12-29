@@ -47,6 +47,9 @@ function Calculator() {
       if (s.travelMarkupOn === undefined) fill.travelMarkupOn = d.travelMarkupOn;
       if (s.travelAddToBid === undefined) fill.travelAddToBid = d.travelAddToBid;
       if (s.weeksHelperOn === undefined) fill.weeksHelperOn = d.weeksHelperOn;
+      if (s.hotelOn === undefined) fill.hotelOn = d.hotelOn;
+      if (s.fuelOn === undefined) fill.fuelOn = d.fuelOn;
+      if (s.subsistenceOn === undefined) fill.subsistenceOn = d.subsistenceOn;
       return Object.keys(fill).length ? { ...s, ...fill } : s;
     });
   }, []);
@@ -92,7 +95,7 @@ function Calculator() {
       specialtyOn: false,
       specialtyLines: [],
       // reset travel inputs to defaults
-      travelOn: false, stayWeeks: 0, weeksHelperOn: true, hotelRooms: "", hotelNightlyRate: "", hotelNights: "",
+      travelOn: false, stayWeeks: 0, weeksHelperOn: true, hotelOn: true, fuelOn: true, subsistenceOn: true, hotelRooms: "", hotelNightlyRate: "", hotelNights: "",
       hotelTaxPct: 0.125, hotelNightsBasis: 5, fuelMiles: "", fuelTrips: "",
       fuelVehicles: 1, fuelMPG: 18, fuelPerGal: "", fuelCostManual: "", subsistenceRate: 4,
       subsistenceInLabor: false, travelMarkupOn: true, travelMarkupPct: 0.12, travelAddToBid: false,
@@ -129,8 +132,25 @@ function Calculator() {
   const recommendedCents = e.bidCentsPerLb;
   const roundedCents = roundToQuarterCent(recommendedCents);
   const bidOverridden = bidOverride !== "" && !isNaN(Number(bidOverride));
+  // Per-cost on/off switches (default on). Off applies as a zero BEFORE computeTravel.
+  const hotelOn = v.hotelOn !== false;
+  const fuelOn = v.fuelOn !== false;
+  const subsistenceOn = v.subsistenceOn !== false;
+  // Turning Fuel back on clears a leftover 0 manual total so the mileage math resumes.
+  const setFuelOn = (on) => setV((s) => {
+    const clearZero = on && s.fuelCostManual !== "" && s.fuelCostManual != null && Number(s.fuelCostManual) === 0;
+    return { ...s, fuelOn: on, ...(clearZero ? { fuelCostManual: "" } : {}) };
+  });
   // Out-of-town (travel) add-on. Own markup, independent of the labor stack.
-  const travel = useMemo(() => computeTravel(i, v, e.crewDays), [i, v, e.crewDays]);
+  const travel = useMemo(() => {
+    const effV = {
+      ...v,
+      hotelRooms: hotelOn ? v.hotelRooms : 0,
+      fuelCostManual: fuelOn ? v.fuelCostManual : 0,
+      subsistenceRate: subsistenceOn ? v.subsistenceRate : 0,
+    };
+    return computeTravel(i, effV, e.crewDays);
+  }, [i, v, e.crewDays, hotelOn, fuelOn, subsistenceOn]);
   // Is travel part of the quoted rate? (independent of whether you typed an override)
   const travelInBid = !!v.travelOn && !!v.travelAddToBid;
   const rawTravelCents = travelInBid ? travel.centsPerLb : 0;
@@ -156,6 +176,16 @@ function Calculator() {
       });
     }
   }, [v.travelOn]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Keep Nights & Trips in sync when the job size changes afterward, while the helper is on
+  // (pounds, productivity, crew, hours, mobilization -> e.crewDays). Helper off never fires.
+  useEffect(() => {
+    setV((s) => {
+      if (!s.travelOn || !s.weeksHelperOn) return s;
+      const p = travelPattern(e.crewDays, s.stayWeeks, s.hotelNightsBasis);
+      if (p.stayWeeks === Number(s.stayWeeks) && String(p.hotelNights) === String(s.hotelNights) && String(p.fuelTrips) === String(s.fuelTrips)) return s;
+      return { ...s, stayWeeks: p.stayWeeks, hotelNights: p.hotelNights, fuelTrips: p.fuelTrips };
+    });
+  }, [e.crewDays]); // eslint-disable-line react-hooks/exhaustive-deps
   const dailyFuel = dailyTripFuel(v, e.crewDays);
   // Drive/stay split for the Weeks-staying stepper (derives hotel nights + fuel trips).
   const pat = travelPattern(e.crewDays, v.stayWeeks, v.hotelNightsBasis);
@@ -296,7 +326,7 @@ function Calculator() {
           // travel add-on
           travelOn: !!v.travelOn,
           // When travel is OFF, write blanks/zeros so Notion never stores phantom travel numbers.
-          hotelRooms: v.travelOn ? v.hotelRooms : "",
+          hotelRooms: v.travelOn ? (hotelOn ? v.hotelRooms : 0) : "",
           hotelNightlyRate: v.travelOn ? v.hotelNightlyRate : "",
           hotelNights: v.travelOn ? v.hotelNights : "",
           hotelTaxPct: v.travelOn ? v.hotelTaxPct : "",
@@ -306,8 +336,8 @@ function Calculator() {
           fuelVehicles: v.travelOn ? v.fuelVehicles : "",
           fuelMPG: v.travelOn ? v.fuelMPG : "",
           fuelPerGal: v.travelOn ? v.fuelPerGal : "",
-          fuelCostManual: v.travelOn ? v.fuelCostManual : "",
-          subsistenceRate: v.travelOn ? v.subsistenceRate : "",
+          fuelCostManual: v.travelOn ? (fuelOn ? v.fuelCostManual : 0) : "",
+          subsistenceRate: v.travelOn ? (subsistenceOn ? v.subsistenceRate : 0) : "",
           subsistenceInLabor: v.travelOn ? !!v.subsistenceInLabor : false,
           travelMarkupOn: v.travelOn ? !!v.travelMarkupOn : false,
           travelMarkupPct: v.travelOn ? v.travelMarkupPct : "",
@@ -593,9 +623,14 @@ function Calculator() {
               <details key={`hotel-${v.travelOn}`} ref={(el)=>{ if(el && el.dataset.init!=="1"){ el.open = hotelOpen0.current; el.dataset.init="1"; } }} className="group">
                 <summary className="flex cursor-pointer items-center justify-between">
                   <span className="text-[11px] font-semibold uppercase tracking-eyebrow text-slate2 group-hover:text-rebar">Hotel</span>
-                  <span className="text-[11px] text-slate2">{travel.hotelCost > 0 ? usd(travel.hotelCost) : "—"}</span>
+                  <span className="flex items-center gap-2">
+                    <span className="text-[11px] text-slate2">{!hotelOn ? "$0 · off" : travel.hotelCost > 0 ? usd(travel.hotelCost) : "—"}</span>
+                    <label onClick={(ev) => ev.stopPropagation()} className="flex cursor-pointer items-center gap-1 text-[10px] uppercase tracking-wide text-slate2/70">
+                      <input type="checkbox" checked={hotelOn} onChange={(ev) => set("hotelOn")(ev.target.checked)} className="h-3.5 w-3.5 accent-rebar" />on
+                    </label>
+                  </span>
                 </summary>
-                <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-3">
+                <div className={`mt-3 grid grid-cols-2 gap-3 sm:grid-cols-3 ${hotelOn ? "" : "opacity-50 pointer-events-none"}`}>
                   <Field label="Rooms" value={v.hotelRooms} step="any" onChange={set("hotelRooms")} />
                   <Field label="Nightly rate" value={v.hotelNightlyRate} step="any" prefix="$" onChange={set("hotelNightlyRate")} />
                   <Field label="Nights" value={v.hotelNights} step="any" onChange={set("hotelNights")}
@@ -623,9 +658,14 @@ function Calculator() {
               <details key={`fuel-${v.travelOn}`} ref={(el)=>{ if(el && el.dataset.init!=="1"){ el.open = fuelOpen0.current; el.dataset.init="1"; } }} className="group border-t border-line pt-4">
                 <summary className="flex cursor-pointer items-center justify-between">
                   <span className="text-[11px] font-semibold uppercase tracking-eyebrow text-slate2 group-hover:text-rebar">Fuel</span>
-                  <span className="text-[11px] text-slate2">{travel.fuelCost > 0 ? usd(travel.fuelCost) : "—"}</span>
+                  <span className="flex items-center gap-2">
+                    <span className="text-[11px] text-slate2">{!fuelOn ? "$0 · off" : travel.fuelCost > 0 ? usd(travel.fuelCost) : "—"}</span>
+                    <label onClick={(ev) => ev.stopPropagation()} className="flex cursor-pointer items-center gap-1 text-[10px] uppercase tracking-wide text-slate2/70">
+                      <input type="checkbox" checked={fuelOn} onChange={(ev) => setFuelOn(ev.target.checked)} className="h-3.5 w-3.5 accent-rebar" />on
+                    </label>
+                  </span>
                 </summary>
-                <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
+                <div className={`mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4 ${fuelOn ? "" : "opacity-50 pointer-events-none"}`}>
                   <Field label="Round-trip mi" value={v.fuelMiles} step="any" onChange={set("fuelMiles")} />
                   <div>
                     <Field label="Trips" value={v.fuelTrips} step="any" onChange={set("fuelTrips")} />
@@ -639,14 +679,14 @@ function Calculator() {
                   <Field label="MPG" value={v.fuelMPG} step="any" onChange={set("fuelMPG")} />
                   <Field label="$ / gallon" value={v.fuelPerGal} step="any" prefix="$" onChange={set("fuelPerGal")} />
                 </div>
-                <div className="mt-1.5 text-[11px] text-slate2">
+                <div className={`mt-1.5 text-[11px] text-slate2 ${fuelOn ? "" : "opacity-50"}`}>
                   Fuel cost: <span className="tnum font-semibold text-gunmetal">{usd(travel.fuelCost)}</span>
                   {v.fuelCostManual === "" || v.fuelCostManual == null
                     ? <span className="text-slate2/70"> (from mileage)</span>
                     : <span className="text-slate2/70"> (entered directly — overrides mileage)</span>}
                 </div>
                 {/* Optional: type a total directly, tucked at the bottom */}
-                <details className="mt-2">
+                <details className={`mt-2 ${fuelOn ? "" : "opacity-50 pointer-events-none"}`}>
                   <summary className="cursor-pointer text-[11px] font-semibold text-slate2/70 hover:text-rebar">Enter a fuel total directly instead</summary>
                   <div className="mt-2 w-full sm:w-48">
                     <Field label="Total fuel (direct)" value={v.fuelCostManual} step="any" prefix="$"
@@ -659,13 +699,18 @@ function Calculator() {
               <details key={`sub-${v.travelOn}`} ref={(el)=>{ if(el && el.dataset.init!=="1"){ el.open = subOpen0.current; el.dataset.init="1"; } }} className="group border-t border-line pt-4">
                 <summary className="flex cursor-pointer items-center justify-between">
                   <span className="text-[11px] font-semibold uppercase tracking-eyebrow text-slate2 group-hover:text-rebar">Subsistence</span>
-                  <span className="text-[11px] text-slate2">{travel.subsistenceCost > 0 ? usd(travel.subsistenceCost) : "—"}</span>
+                  <span className="flex items-center gap-2">
+                    <span className="text-[11px] text-slate2">{!subsistenceOn ? "$0 · off" : travel.subsistenceCost > 0 ? usd(travel.subsistenceCost) : "—"}</span>
+                    <label onClick={(ev) => ev.stopPropagation()} className="flex cursor-pointer items-center gap-1 text-[10px] uppercase tracking-wide text-slate2/70">
+                      <input type="checkbox" checked={subsistenceOn} onChange={(ev) => set("subsistenceOn")(ev.target.checked)} className="h-3.5 w-3.5 accent-rebar" />on
+                    </label>
+                  </span>
                 </summary>
-                <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-3">
+                <div className={`mt-3 grid grid-cols-2 gap-3 sm:grid-cols-3 ${subsistenceOn ? "" : "opacity-50 pointer-events-none"}`}>
                   <Field label="Total man-hours" value={num(e.totalMH, 0)} readOnly hint="On-site hours, auto from the estimate" />
                   <Field label="Rate / worker / hour" value={v.subsistenceRate} step="any" prefix="$" onChange={set("subsistenceRate")} />
                 </div>
-                <label className="mt-2 flex cursor-pointer items-center gap-2 text-[12px] text-slate2">
+                <label className={`mt-2 flex cursor-pointer items-center gap-2 text-[12px] text-slate2 ${subsistenceOn ? "" : "opacity-50 pointer-events-none"}`}>
                   <input type="checkbox" checked={!!v.subsistenceInLabor} onChange={(ev) => set("subsistenceInLabor")(ev.target.checked)} className="h-3.5 w-3.5 accent-rebar" />
                   Subsistence already included in labor rate (sets to $0)
                 </label>
