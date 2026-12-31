@@ -41,6 +41,22 @@ const multiProp = (arr) => {
   };
 };
 
+const QUOTE_SOURCES = ["GC direct", "Fabricator direct", "Owner direct", "Unknown"];   // same as the OS
+let quoteColumnReady = false;
+async function ensureQuoteSourceColumn(token, databaseId) {
+  if (quoteColumnReady) return;
+  const H = { Authorization: `Bearer ${token}`, "Notion-Version": NOTION_VERSION, "Content-Type": "application/json" };
+  const db = await (await fetch(`https://api.notion.com/v1/databases/${databaseId}`, { headers: H, cache: "no-store" })).json();
+  if (!db?.properties?.["Quote Source"]) {
+    const res = await fetch(`https://api.notion.com/v1/databases/${databaseId}`, {
+      method: "PATCH", headers: H,
+      body: JSON.stringify({ properties: { "Quote Source": { select: { options: QUOTE_SOURCES.map((name) => ({ name })) } } } }),
+    });
+    if (!res.ok) throw new Error("Couldn't add the Quote Source column in Notion. Add it by hand as a Select (GC direct, Fabricator direct, Owner direct, Unknown) and save again.");
+  }
+  quoteColumnReady = true;
+}
+
 export async function POST(request) {
   const wantDebug = (() => { try { return new URL(request.url).searchParams.get("debug") === "1"; } catch { return false; } })();
   const token = process.env.NOTION_TOKEN;
@@ -62,7 +78,7 @@ export async function POST(request) {
 
 
   const {
-    projectName, estimatedLbs, lbsPerMH, crewSize, laborRate, bidRatePerLb, notes,
+    projectName, quoteSource, estimatedLbs, lbsPerMH, crewSize, laborRate, bidRatePerLb, notes,
     gc, cityCounty, bidDueDate, submissionDate, fabricator, projectType,
     travelOn, hotelRooms, hotelNightlyRate, hotelNights, hotelTaxPct, hotelNightsBasis,
     fuelMiles, fuelTrips, fuelVehicles, fuelMPG, fuelPerGal, fuelCostManual, subsistenceRate, subsistenceInLabor,
@@ -78,10 +94,18 @@ export async function POST(request) {
   if (!projectName || String(projectName).trim() === "") {
     return Response.json({ ok: false, error: "Enter a Project Name before saving to Notion." }, { status: 400 });
   }
+  // Every new bid says who asked for the number (same rule as the OS).
+  if (!QUOTE_SOURCES.includes(quoteSource)) {
+    return Response.json({ ok: false, error: "Pick a quote source (GC direct, Fabricator direct, Owner direct or Unknown) before saving." }, { status: 400 });
+  }
+  // The OS adds the Quote Source column on first use; if it isn't there yet, add it here.
+  try { await ensureQuoteSourceColumn(token, databaseId); }
+  catch (e) { return Response.json({ ok: false, error: String(e.message || e) }, { status: 502 }); }
 
   // Map calculator outputs -> exact Notion property names (character-for-character).
   const properties = {
     "Project Name": titleProp(projectName),
+    "Quote Source": { select: { name: quoteSource } },
     "Estimated LBS": numProp(estimatedLbs),
     "Estimated LBS/MH": numProp(lbsPerMH),
     "Estimated Crew Size": numProp(crewSize),

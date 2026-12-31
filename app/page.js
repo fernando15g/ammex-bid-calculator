@@ -21,6 +21,7 @@ import {
   travelPattern,
 } from "@/lib/calc";
 import { usd, num, pct, cents } from "@/lib/format";
+import { checkNewName } from "@/lib/nameMatch";
 
 const FABRICATORS = ["Tyler Reinforcing", "CMC", "Self-Performing"];
 
@@ -33,6 +34,8 @@ export default function Page() {
 }
 
 const STORAGE_KEY = "ammex_bid_state";
+// Who asked us for the number — required before saving (same list as the OS).
+const QUOTE_SOURCES = ["GC direct", "Fabricator direct", "Owner direct", "Unknown"];
 
 function Calculator() {
   const [v, setV] = useState({ ...DEFAULTS, ...TRAVEL_DEFAULTS });
@@ -83,6 +86,7 @@ function Calculator() {
     setV((s) => ({
       ...s,
       projectName: "",
+      quoteSource: "",
       client: [],
       cityCounty: "",
       bidDueDate: "",
@@ -314,6 +318,7 @@ function Calculator() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           projectName: v.projectName,
+          quoteSource: v.quoteSource || "",
           estimatedLbs: i.weightLb,
           lbsPerMH: i.outputLbPerMH,
           crewSize: i.crewSize,
@@ -474,6 +479,21 @@ function Calculator() {
           </div>
           <div className="grid grid-cols-1 gap-4 p-4 sm:grid-cols-2">
             <Field label="Project name" type="text" value={v.projectName} onChange={set("projectName")} placeholder="e.g. SR-101 Box Culvert" />
+            <div className="sm:col-span-2">
+              <span id="quote-source-label" className="mb-1 block text-[11px] font-semibold uppercase tracking-wide text-slate2">Quote source <span className="text-rebar">*</span></span>
+              <div role="radiogroup" aria-labelledby="quote-source-label" className="grid grid-cols-2 overflow-hidden rounded-md border border-line sm:grid-cols-4">
+                {QUOTE_SOURCES.map((q, i) => {
+                  const on = v.quoteSource === q;
+                  return (
+                    <button key={q} type="button" role="radio" aria-checked={on} onClick={() => set("quoteSource")(q)}
+                      className={`py-2.5 text-sm ${i ? "border-l border-line" : ""} ${on ? "bg-rebar font-semibold text-white" : "bg-white text-gunmetal hover:text-rebar"}`}>
+                      {q}
+                    </button>
+                  );
+                })}
+              </div>
+              <span className="mt-1 block text-[11px] text-slate2/70">Who asked us for the number. Fabricator or owner direct: the GC can stay empty.</span>
+            </div>
             <SearchSelect label="GC" value={v.client} onChange={set("client")} options={gcOptions} multi placeholder="Select GC(s)" addLabel="+ Add new GC" />
             <Field label="City / County" type="text" value={v.cityCounty} onChange={set("cityCounty")} placeholder="e.g. Maricopa County" />
             <Field label="Bid due date" type="date" value={v.bidDueDate} onChange={set("bidDueDate")} />
@@ -1215,7 +1235,8 @@ function Calculator() {
             <div className="mt-4 flex flex-col gap-2 sm:flex-row sm:items-center">
               <button
                 onClick={saveToNotion}
-                disabled={notionStatus === "saving"}
+                disabled={notionStatus === "saving" || !v.quoteSource}
+                title={!v.quoteSource ? "Pick a quote source first" : undefined}
                 className="w-full rounded-md bg-gunmetal py-3 font-display font-semibold uppercase tracking-wide text-white transition hover:bg-steel active:translate-y-px disabled:opacity-60 sm:w-auto sm:px-8"
               >
                 {notionStatus === "saving"
@@ -1231,6 +1252,7 @@ function Calculator() {
                 {copied ? "Copied ✓" : "Copy to clipboard"}
               </button>
             </div>
+            {!v.quoteSource && <p className="mt-2 text-[12px] text-slate2">Pick a quote source (top of the form) to save.</p>}
             {notionStatus === "saved" && (
               <div className="mt-3 rounded-md border border-good/30 bg-good/[0.08] px-4 py-3 text-sm text-good">
                 <span className="font-semibold">Saved to OS ✓</span>{" "}
@@ -1319,7 +1341,7 @@ function SearchSelect({ label, value, onChange, options, multi = false, placehol
     return () => document.removeEventListener("mousedown", onDoc);
   }, []);
 
-  const close = () => { setOpen(false); setAdding(false); setQ(""); };
+  const close = () => { setOpen(false); setAdding(false); setQ(""); setWarn(null); };
   const pick = (o) => {
     if (multi) {
       const has = selected.includes(o);
@@ -1332,10 +1354,20 @@ function SearchSelect({ label, value, onChange, options, multi = false, placehol
       onChange(o); close();
     }
   };
+  // Before a new name is created, check it against the list (lib/nameMatch.js —
+  // the same check the OS and Rex use): same name in another case → use the
+  // existing one; a look-alike → ask first.
+  const [warn, setWarn] = useState(null);   // { name, like[] }
+  const choose = (name) => {
+    onChange(multi ? (selected.includes(name) ? selected : [...selected, name]) : name);
+    setDraft(""); setWarn(null); close();
+  };
   const commitNew = () => {
-    const t = draft.trim();
-    if (t) onChange(multi ? [...selected, t] : t);
-    setDraft(""); close();
+    const c = checkNewName(draft, list);
+    if (!c.name) return;
+    if (c.exact) return choose(c.exact);
+    if (c.like.length) return setWarn({ name: c.name, like: c.like });
+    choose(c.name);
   };
 
   const summary = selected.length === 0 ? "" : multi ? selected.join(", ") : selected[0];
@@ -1385,17 +1417,30 @@ function SearchSelect({ label, value, onChange, options, multi = false, placehol
             </div>
             <div className="border-t border-line p-2">
               {adding ? (
+                <>
                 <div className="flex gap-2">
                   <input
                     autoFocus
                     className="w-full rounded border border-line px-2.5 py-1.5 text-sm outline-none focus:border-rebar"
                     placeholder="New name"
                     value={draft}
-                    onChange={(e) => setDraft(e.target.value)}
-                    onKeyDown={(e) => { if (e.key === "Enter") commitNew(); if (e.key === "Escape") { setAdding(false); setDraft(""); } }}
+                    onChange={(e) => { setDraft(e.target.value); setWarn(null); }}
+                    onKeyDown={(e) => { if (e.key === "Enter") commitNew(); if (e.key === "Escape") { setAdding(false); setDraft(""); setWarn(null); } }}
                   />
                   <button type="button" onClick={commitNew} className="rounded bg-rebar px-3 text-[11px] font-semibold uppercase tracking-wide text-white">Add</button>
                 </div>
+                {warn && (
+                  <div role="alert" className="mt-2 rounded border border-amber-300 bg-amber-50 p-2 text-[12px] text-gunmetal">
+                    <p className="mb-1.5">&ldquo;{warn.name}&rdquo; looks like {warn.like.length > 1 ? "these" : "one"} you already have:</p>
+                    <div className="flex flex-wrap gap-1.5">
+                      {warn.like.map((n) => (
+                        <button key={n} type="button" onClick={() => choose(n)} className="rounded border border-line bg-white px-2 py-1 font-semibold text-rebar hover:border-rebar">Use {n}</button>
+                      ))}
+                      <button type="button" onClick={() => choose(warn.name)} className="rounded border border-amber-400 px-2 py-1 text-amber-800 hover:bg-amber-100">Add &ldquo;{warn.name}&rdquo; anyway</button>
+                    </div>
+                  </div>
+                )}
+                </>
               ) : (
                 <button type="button" onClick={() => setAdding(true)} className="w-full rounded px-2 py-1.5 text-left text-[13px] font-semibold text-rebar hover:bg-paper">
                   {addLabel}
