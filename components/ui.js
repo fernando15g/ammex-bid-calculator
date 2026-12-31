@@ -28,7 +28,8 @@ export function Field({ label, hint, value, onChange, type = "number", step, suf
       <div className="relative flex items-center">
         {prefix && <span className="pointer-events-none absolute left-3 text-sm text-slate2">{prefix}</span>}
         {options ? (
-          <select className={`${base} appearance-none pr-9`} value={value} onChange={(e) => onChange(e.target.value)}>
+          <select className={`${base} appearance-none pr-9 ${placeholder && !value ? "text-slate2/50" : ""}`} value={value} onChange={(e) => onChange(e.target.value)}>
+            {placeholder && <option value="" disabled>{placeholder}</option>}
             {options.map((o) => (
               <option key={o} value={o}>
                 {o}

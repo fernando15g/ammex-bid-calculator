@@ -479,21 +479,7 @@ function Calculator() {
           </div>
           <div className="grid grid-cols-1 gap-4 p-4 sm:grid-cols-2">
             <Field label="Project name" type="text" value={v.projectName} onChange={set("projectName")} placeholder="e.g. SR-101 Box Culvert" />
-            <div className="sm:col-span-2">
-              <span id="quote-source-label" className="mb-1 block text-[11px] font-semibold uppercase tracking-wide text-slate2">Quote source <span className="text-rebar">*</span></span>
-              <div role="radiogroup" aria-labelledby="quote-source-label" className="grid grid-cols-2 overflow-hidden rounded-md border border-line sm:grid-cols-4">
-                {QUOTE_SOURCES.map((q, i) => {
-                  const on = v.quoteSource === q;
-                  return (
-                    <button key={q} type="button" role="radio" aria-checked={on} onClick={() => set("quoteSource")(q)}
-                      className={`py-2.5 text-sm ${i ? "border-l border-line" : ""} ${on ? "bg-rebar font-semibold text-white" : "bg-white text-gunmetal hover:text-rebar"}`}>
-                      {q}
-                    </button>
-                  );
-                })}
-              </div>
-              <span className="mt-1 block text-[11px] text-slate2/70">Who asked us for the number. Fabricator or owner direct: the GC can stay empty.</span>
-            </div>
+            <Field label="Quote source *" options={QUOTE_SOURCES} value={v.quoteSource || ""} onChange={set("quoteSource")} placeholder="Who asked for the number?" hint="Required to save. Fabricator or owner direct: GC can stay empty." />
             <SearchSelect label="GC" value={v.client} onChange={set("client")} options={gcOptions} multi placeholder="Select GC(s)" addLabel="+ Add new GC" />
             <Field label="City / County" type="text" value={v.cityCounty} onChange={set("cityCounty")} placeholder="e.g. Maricopa County" />
             <Field label="Bid due date" type="date" value={v.bidDueDate} onChange={set("bidDueDate")} />
